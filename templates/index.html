@@ -58,21 +58,6 @@ HTML
         <h1>Результаты обработки</h1>
         
         <h3>Нейросеть (MobileNetV2) считает, что на картинке: <span class="ai-text">{{ ai_class }}</span></h3>
-
-        <table>
-            <tr>
-                <th>Оригинал ({{ orig_size[0] }}x{{ orig_size[1] }})</th>
-                <th>Измененное (Масштаб: {{ scale }}) ({{ new_size[0] }}x{{ new_size[1] }})</th>
-            </tr>
-            <tr>
-                <td><img src="data:image/jpeg;base64,{{ orig_img }}" class="img-preview" alt="Original"></td>
-                <td><img src="data:image/jpeg;base64,{{ res_img }}" class="img-preview" alt="Resized"></td>
-            </tr>
-            <tr>
-                <td><img src="data:image/png;base64,{{ orig_hist }}" class="hist-preview" alt="Hist 1"></td>
-                <td><img src="data:image/png;base64,{{ res_hist }}" class="hist-preview" alt="Hist 2"></td>
-            </tr>
-        </table>
         
         <br>
         <a href="/" class="btn">Загрузить еще</a>
