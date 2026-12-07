@@ -1,8 +1,11 @@
 import os
+import sys
+import uuid
+import traceback
 import numpy as np
 from PIL import Image
 import matplotlib
-matplotlib.use('Agg')  # Быстрый рендеринг без GUI
+matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
 import tensorflow as tf
@@ -11,7 +14,6 @@ from flask_wtf import FlaskForm, RecaptchaField
 from flask_wtf.file import FileField, FileRequired, FileAllowed
 from wtforms import FloatField, SubmitField
 from wtforms.validators import DataRequired, NumberRange
-from werkzeug.utils import secure_filename
 
 from tensorflow.keras.applications.mobilenet_v2 import MobileNetV2, preprocess_input, decode_predictions
 
@@ -26,19 +28,17 @@ os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 app.config['RECAPTCHA_PUBLIC_KEY'] = os.environ.get('RECAPTCHA_PUBLIC_KEY', '6LeIxAcTAAAAAJcZVRqyHh71UMIEGNQ_MXjiZKhI')
 app.config['RECAPTCHA_PRIVATE_KEY'] = os.environ.get('RECAPTCHA_PRIVATE_KEY', '6LeIxAcTAAAAAGG-vFI1TnRWxMZNFuojJ4WifJWe')
 
-# Загружаем модель и "прогреваем" её одним пустым прогоном для исключения задержки на первом запросе
-print("Инициализация нейросети...")
+# Загрузка нейросети при старте
+print("--> Загрузка нейросети MobileNetV2...")
 model = MobileNetV2(weights='imagenet')
-dummy_input = tf.zeros((1, 224, 224, 3))
-_ = model(dummy_input, training=False)
-print("Нейросеть готова к быстрой работе!")
+print("--> Нейросеть успешно загружена!")
 
 class ImageForm(FlaskForm):
     image = FileField('Выберите изображение (JPG, PNG)', validators=[
         FileRequired(message="Пожалуйста, выберите файл!"),
         FileAllowed(['jpg', 'jpeg', 'png'], 'Разрешены только картинки JPG и PNG!')
     ])
-    scale = FloatField('Масштаб (например, 0.5 для уменьшения, 1.5 для увеличения)', default=1.0, validators=[
+    scale = FloatField('Масштаб (от 0.1 до 5.0)', default=1.0, validators=[
         DataRequired(message="Укажите масштаб!"),
         NumberRange(min=0.1, max=5.0, message='Масштаб должен быть от 0.1 до 5.0')
     ])
@@ -46,23 +46,18 @@ class ImageForm(FlaskForm):
     submit = SubmitField('Обработать изображение')
 
 def resize_image(img, scale):
-    """Быстрое масштабирование через Pillow."""
+    """Масштабирование изображения."""
     new_w = max(1, int(img.width * scale))
     new_h = max(1, int(img.height * scale))
-    # BILINEAR работает в разы быстрее LANCZOS, качество визуально неотличимо
     return img.resize((new_w, new_h), Image.Resampling.BILINEAR)
 
-def create_color_histogram_fast(img, save_path, title):
-    """
-    Ускоренное построение гистограммы:
-    Сжимаем превью картинки перед подсчетом пикселей.
-    """
-    # Делаем быстрый thumbnail для расчета распределения (экономит секунды CPU)
+def create_color_histogram(img, save_path, title):
+    """Создание графика распределения цветов."""
     img_small = img.copy()
-    img_small.thumbnail((400, 400), Image.Resampling.NEAREST)
+    img_small.thumbnail((300, 300), Image.Resampling.NEAREST)
     img_arr = np.array(img_small)
     
-    fig, ax = plt.subplots(figsize=(4.5, 2.5), dpi=80) # Меньший DPI = мгновенная генерация
+    fig, ax = plt.subplots(figsize=(4.5, 2.5), dpi=80)
     ax.set_title(title, fontsize=9)
     ax.set_xlim([0, 256])
     ax.grid(True, alpha=0.2)
@@ -73,18 +68,16 @@ def create_color_histogram_fast(img, save_path, title):
 
     plt.tight_layout()
     fig.savefig(save_path)
-    plt.close(fig) # Освобождаем память
+    plt.close(fig)
 
-def classify_image_fast(img):
-    """Ускоренная классификация без вызова медленного predict()."""
-    # Изменяем размер прямо в PIL (быстрее, чем через keras preprocessing)
+def classify_image(img):
+    """Классификация через MobileNetV2."""
     img_resized = img.resize((224, 224), Image.Resampling.BILINEAR)
-    x = np.array(img_resized, dtype=np.float32)
-    x = np.expand_dims(x, axis=0)
-    x = preprocess_input(x)
+    img_array = np.array(img_resized, dtype=np.float32)
+    img_array = np.expand_dims(img_array, axis=0)
+    img_array = preprocess_input(img_array)
     
-    # Прямой вызов модели намного быстрее model.predict()
-    preds = model(x, training=False).numpy()
+    preds = model.predict(img_array, verbose=0)
     decoded = decode_predictions(preds, top=3)[0]
     return [f"{label.replace('_', ' ')} ({prob*100:.1f}%)" for (_, label, prob) in decoded]
 
@@ -92,50 +85,71 @@ def classify_image_fast(img):
 def index():
     form = ImageForm()
     result_data = None
+    error_message = None
 
     if form.validate_on_submit():
-        f = form.image.data
-        filename = secure_filename(f.filename)
-        scale = form.scale.data
+        try:
+            f = form.image.data
+            scale = form.scale.data
 
-        orig_name = f"orig_{filename}"
-        res_name = f"res_{filename}"
-        hist_orig_name = f"hist_orig_{filename}.png"
-        hist_res_name = f"hist_res_{filename}.png"
+            # 1. Безопасное определение расширения файла
+            orig_filename = f.filename.lower()
+            if orig_filename.endswith('.png'):
+                ext = '.png'
+            else:
+                ext = '.jpg'  # по умолчанию для jpg, jpeg и всего остального
 
-        orig_save_path = os.path.join(app.config['UPLOAD_FOLDER'], orig_name)
-        res_save_path = os.path.join(app.config['UPLOAD_FOLDER'], res_name)
-        hist_orig_path = os.path.join(app.config['UPLOAD_FOLDER'], hist_orig_name)
-        hist_res_path = os.path.join(app.config['UPLOAD_FOLDER'], hist_res_name)
+            # 2. Генерируем уникальное имя (UUID), чтобы избежать проблем с русскими буквами
+            file_uid = uuid.uuid4().hex[:10]
+            
+            orig_name = f"orig_{file_uid}{ext}"
+            res_name = f"res_{file_uid}{ext}"
+            hist_orig_name = f"hist_orig_{file_uid}.png"
+            hist_res_name = f"hist_res_{file_uid}.png"
 
-        # 1. Открываем изображение и ограничиваем гигантские разрешения (>2000px)
-        orig_img = Image.open(f).convert('RGB')
-        if max(orig_img.size) > 2000:
-            orig_img.thumbnail((2000, 2000), Image.Resampling.BILINEAR)
-        orig_img.save(orig_save_path, quality=85)
+            orig_save_path = os.path.join(app.config['UPLOAD_FOLDER'], orig_name)
+            res_save_path = os.path.join(app.config['UPLOAD_FOLDER'], res_name)
+            hist_orig_path = os.path.join(app.config['UPLOAD_FOLDER'], hist_orig_name)
+            hist_res_path = os.path.join(app.config['UPLOAD_FOLDER'], hist_res_name)
 
-        # 2. Быстрое изменение размера
-        resized_img = resize_image(orig_img, scale)
-        resized_img.save(res_save_path, quality=85)
+            # 3. Открываем изображение через Pillow напрямую из потока формы
+            with Image.open(f.stream) as raw_img:
+                orig_img = raw_img.convert('RGB')
+                
+            # Ограничиваем сверхбольшие разрешения для стабильности Render.com
+            if max(orig_img.size) > 1920:
+                orig_img.thumbnail((1920, 1920), Image.Resampling.BILINEAR)
 
-        # 3. Быстрое построение графиков
-        create_color_histogram_fast(orig_img, hist_orig_path, "Цвета (Оригинал)")
-        create_color_histogram_fast(resized_img, hist_res_path, "Цвета (Измененное)")
+            # Сохраняем оригинал на диск
+            orig_img.save(orig_save_path, quality=90)
 
-        # 4. Быстрая классификация
-        predictions = classify_image_fast(orig_img)
+            # 4. Изменяем размер и сохраняем
+            resized_img = resize_image(orig_img, scale)
+            resized_img.save(res_save_path, quality=90)
 
-        result_data = {
-            'orig_filename': orig_name,
-            'orig_size': f"{orig_img.width}x{orig_img.height}",
-            'res_filename': res_name,
-            'res_size': f"{resized_img.width}x{resized_img.height}",
-            'hist_orig_filename': hist_orig_name,
-            'hist_res_filename': hist_res_name,
-            'predictions': predictions
-        }
+            # 5. Строим графики
+            create_color_histogram(orig_img, hist_orig_path, "Цвета (Оригинал)")
+            create_color_histogram(resized_img, hist_res_path, "Цвета (После масштабирования)")
 
-    return render_template('index.html', form=form, result=result_data)
+            # 6. Классификация ИИ
+            predictions = classify_image(orig_img)
+
+            result_data = {
+                'orig_filename': orig_name,
+                'orig_size': f"{orig_img.width}x{orig_img.height}",
+                'res_filename': res_name,
+                'res_size': f"{resized_img.width}x{resized_img.height}",
+                'hist_orig_filename': hist_orig_name,
+                'hist_res_filename': hist_res_name,
+                'predictions': predictions
+            }
+
+        except Exception as e:
+            print("--- ОШИБКА ---", file=sys.stderr)
+            traceback.print_exc()
+            error_message = f"Произошла ошибка: {str(e)}"
+
+    return render_template('index.html', form=form, result=result_data, error_message=error_message)
 
 if __name__ == '__main__':
     app.run(debug=True)
