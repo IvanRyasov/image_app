@@ -8,13 +8,13 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
-import tensorflow as tf
 from flask import Flask, render_template, request
 from flask_wtf import FlaskForm, RecaptchaField
 from flask_wtf.file import FileField, FileRequired, FileAllowed
-from wtforms import FloatField, SubmitField
+from wtforms import FloatField, BooleanField, SubmitField
 from wtforms.validators import DataRequired, NumberRange
 
+# Импорт функций TF — легкий, сама модель будет создана позже
 from tensorflow.keras.applications.mobilenet_v2 import MobileNetV2, preprocess_input, decode_predictions
 
 app = Flask(__name__)
@@ -24,14 +24,21 @@ UPLOAD_FOLDER = os.path.join(app.root_path, 'static', 'uploads')
 app.config['UPLOAD_FOLDER'] = UPLOAD_FOLDER
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 
-# ТЕСТОВЫЕ КЛЮЧИ GOOGLE RECAPTCHA
 app.config['RECAPTCHA_PUBLIC_KEY'] = os.environ.get('RECAPTCHA_PUBLIC_KEY', '6LeIxAcTAAAAAJcZVRqyHh71UMIEGNQ_MXjiZKhI')
 app.config['RECAPTCHA_PRIVATE_KEY'] = os.environ.get('RECAPTCHA_PRIVATE_KEY', '6LeIxAcTAAAAAGG-vFI1TnRWxMZNFuojJ4WifJWe')
 
-# Загрузка нейросети при старте
-print("--> Загрузка нейросети MobileNetV2...")
-model = MobileNetV2(weights='imagenet')
-print("--> Нейросеть успешно загружена!")
+# --- Ленивая загрузка нейросети ---
+_model = None
+
+def get_model():
+    """Модель загружается в память только при первом вызове."""
+    global _model
+    if _model is None:
+        print("--> Первая загрузка MobileNetV2 в память...")
+        _model = MobileNetV2(weights='imagenet')
+        print("--> Нейросеть готова к работе!")
+    return _model
+
 
 class ImageForm(FlaskForm):
     image = FileField('Выберите изображение (JPG, PNG)', validators=[
@@ -42,21 +49,25 @@ class ImageForm(FlaskForm):
         DataRequired(message="Укажите масштаб!"),
         NumberRange(min=0.1, max=5.0, message='Масштаб должен быть от 0.1 до 5.0')
     ])
+    analyze = BooleanField(
+        'Выполнить анализ изображения нейросетью (может занять 2-5 секунд при первом запуске)',
+        default=False
+    )
     recaptcha = RecaptchaField()
     submit = SubmitField('Обработать изображение')
 
+
 def resize_image(img, scale):
-    """Масштабирование изображения."""
     new_w = max(1, int(img.width * scale))
     new_h = max(1, int(img.height * scale))
     return img.resize((new_w, new_h), Image.Resampling.BILINEAR)
 
+
 def create_color_histogram(img, save_path, title):
-    """Создание графика распределения цветов."""
     img_small = img.copy()
     img_small.thumbnail((300, 300), Image.Resampling.NEAREST)
     img_arr = np.array(img_small)
-    
+
     fig, ax = plt.subplots(figsize=(4.5, 2.5), dpi=80)
     ax.set_title(title, fontsize=9)
     ax.set_xlim([0, 256])
@@ -70,16 +81,19 @@ def create_color_histogram(img, save_path, title):
     fig.savefig(save_path)
     plt.close(fig)
 
+
 def classify_image(img):
-    """Классификация через MobileNetV2."""
+    """Классификация. Модель загружается только здесь, при первой необходимости."""
+    model = get_model()
     img_resized = img.resize((224, 224), Image.Resampling.BILINEAR)
     img_array = np.array(img_resized, dtype=np.float32)
     img_array = np.expand_dims(img_array, axis=0)
     img_array = preprocess_input(img_array)
-    
+
     preds = model.predict(img_array, verbose=0)
     decoded = decode_predictions(preds, top=3)[0]
     return [f"{label.replace('_', ' ')} ({prob*100:.1f}%)" for (_, label, prob) in decoded]
+
 
 @app.route('/', methods=['GET', 'POST'])
 def index():
@@ -92,16 +106,13 @@ def index():
             f = form.image.data
             scale = form.scale.data
 
-            # 1. Безопасное определение расширения файла
-            orig_filename = f.filename.lower()
-            if orig_filename.endswith('.png'):
-                ext = '.png'
-            else:
-                ext = '.jpg'  # по умолчанию для jpg, jpeg и всего остального
+            # Определяем расширение
+            orig_filename = (f.filename or '').lower()
+            ext = '.png' if orig_filename.endswith('.png') else '.jpg'
 
-            # 2. Генерируем уникальное имя (UUID), чтобы избежать проблем с русскими буквами
+            # Уникальное имя файла
             file_uid = uuid.uuid4().hex[:10]
-            
+
             orig_name = f"orig_{file_uid}{ext}"
             res_name = f"res_{file_uid}{ext}"
             hist_orig_name = f"hist_orig_{file_uid}.png"
@@ -112,27 +123,24 @@ def index():
             hist_orig_path = os.path.join(app.config['UPLOAD_FOLDER'], hist_orig_name)
             hist_res_path = os.path.join(app.config['UPLOAD_FOLDER'], hist_res_name)
 
-            # 3. Открываем изображение через Pillow напрямую из потока формы
             with Image.open(f.stream) as raw_img:
                 orig_img = raw_img.convert('RGB')
-                
-            # Ограничиваем сверхбольшие разрешения для стабильности Render.com
+
             if max(orig_img.size) > 1920:
                 orig_img.thumbnail((1920, 1920), Image.Resampling.BILINEAR)
 
-            # Сохраняем оригинал на диск
             orig_img.save(orig_save_path, quality=90)
 
-            # 4. Изменяем размер и сохраняем
             resized_img = resize_image(orig_img, scale)
             resized_img.save(res_save_path, quality=90)
 
-            # 5. Строим графики
             create_color_histogram(orig_img, hist_orig_path, "Цвета (Оригинал)")
             create_color_histogram(resized_img, hist_res_path, "Цвета (После масштабирования)")
 
-            # 6. Классификация ИИ
-            predictions = classify_image(orig_img)
+            # --- Анализ нейросетью ТОЛЬКО если галочка отмечена ---
+            predictions = None
+            if form.analyze.data:
+                predictions = classify_image(orig_img)
 
             result_data = {
                 'orig_filename': orig_name,
@@ -141,7 +149,7 @@ def index():
                 'res_size': f"{resized_img.width}x{resized_img.height}",
                 'hist_orig_filename': hist_orig_name,
                 'hist_res_filename': hist_res_name,
-                'predictions': predictions
+                'predictions': predictions,   # None, если ИИ не запускали
             }
 
         except Exception as e:
@@ -150,6 +158,7 @@ def index():
             error_message = f"Произошла ошибка: {str(e)}"
 
     return render_template('index.html', form=form, result=result_data, error_message=error_message)
+
 
 if __name__ == '__main__':
     app.run(debug=True)

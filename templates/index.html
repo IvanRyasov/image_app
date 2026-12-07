@@ -3,19 +3,23 @@
 <head>
     <meta charset="UTF-8">
     <title>Обработка и классификация изображений</title>
-    <!-- Правильное подключение файла стилей -->
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
     <div class="container">
         <h1>Изменение масштаба и анализ изображений</h1>
 
-        <!-- Форма -->
+        {% if error_message %}
+            <div class="error-banner">
+                <b>Ошибка сервера:</b> {{ error_message }}
+            </div>
+        {% endif %}
+
         <fieldset>
             <legend>Параметры обработки</legend>
             <form method="POST" enctype="multipart/form-data">
                 {{ form.hidden_tag() }}
-                
+
                 <div class="form-group">
                     {{ form.image.label }}<br>
                     {{ form.image() }}
@@ -32,10 +36,15 @@
                     {% endfor %}
                 </div>
 
+                <div class="form-group checkbox-group">
+                    {{ form.analyze() }}
+                    {{ form.analyze.label }}
+                </div>
+
                 <div class="form-group">
                     {{ form.recaptcha }}
                     {% for error in form.recaptcha.errors %}
-                        <div class="error">[Ошибка проверки: подтвердите, что вы не робот!]</div>
+                        <div class="error">[Подтвердите капчу!]</div>
                     {% endfor %}
                 </div>
 
@@ -45,47 +54,47 @@
             </form>
         </fieldset>
 
-        <!-- БЛОК РЕЗУЛЬТАТОВ: Отображается только после успешной отправки -->
         {% if result %}
-        <fieldset class="ai-box">
-            <legend>Результат работы Нейросети (MobileNetV2)</legend>
-            <p>Нейросеть распознала на изображении:</p>
-            <ul>
-                {% for pred in result.predictions %}
-                    <li><b>{{ pred }}</b></li>
-                {% endfor %}
-            </ul>
-        </fieldset>
+            <!-- Блок ИИ показывается ТОЛЬКО если галочка была отмечена -->
+            {% if result.predictions %}
+                <fieldset class="ai-box">
+                    <legend>Результат работы Нейросети (MobileNetV2)</legend>
+                    <p>Нейросеть распознала на изображении:</p>
+                    <ul>
+                        {% for pred in result.predictions %}
+                            <li><b>{{ pred }}</b></li>
+                        {% endfor %}
+                    </ul>
+                </fieldset>
+            {% else %}
+                <fieldset class="ai-skipped">
+                    <legend>Анализ нейросетью пропущен</legend>
+                    <p>Вы не поставили галочку «Выполнить анализ изображения нейросетью»,
+                       поэтому классификация ИИ не проводилась.</p>
+                </fieldset>
+            {% endif %}
 
-        <fieldset>
-            <legend>Результаты масштабирования и цветового анализа</legend>
-            <table class="results-table">
-                <thead>
-                    <tr>
-                        <th>Исходное изображение ({{ result.orig_size }})</th>
-                        <th>Измененное изображение ({{ result.res_size }})</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    <tr>
-                        <td>
-                            <img src="{{ url_for('static', filename='uploads/' + result.orig_filename) }}" alt="Оригинал">
-                        </td>
-                        <td>
-                            <img src="{{ url_for('static', filename='uploads/' + result.res_filename) }}" alt="Результат">
-                        </td>
-                    </tr>
-                    <tr>
-                        <td>
-                            <img src="{{ url_for('static', filename='uploads/' + result.hist_orig_filename) }}" alt="Гистограмма оригинала">
-                        </td>
-                        <td>
-                            <img src="{{ url_for('static', filename='uploads/' + result.hist_res_filename) }}" alt="Гистограмма результата">
-                        </td>
-                    </tr>
-                </tbody>
-            </table>
-        </fieldset>
+            <fieldset>
+                <legend>Результаты масштабирования и цветового анализа</legend>
+                <table class="results-table">
+                    <thead>
+                        <tr>
+                            <th>Исходное изображение ({{ result.orig_size }})</th>
+                            <th>Измененное изображение ({{ result.res_size }})</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td><img src="{{ url_for('static', filename='uploads/' + result.orig_filename) }}" alt="Оригинал"></td>
+                            <td><img src="{{ url_for('static', filename='uploads/' + result.res_filename) }}" alt="Результат"></td>
+                        </tr>
+                        <tr>
+                            <td><img src="{{ url_for('static', filename='uploads/' + result.hist_orig_filename) }}" alt="Гистограмма оригинала"></td>
+                            <td><img src="{{ url_for('static', filename='uploads/' + result.hist_res_filename) }}" alt="Гистограмма результата"></td>
+                        </tr>
+                    </tbody>
+                </table>
+            </fieldset>
         {% endif %}
     </div>
 </body>
