@@ -63,24 +63,40 @@ def resize_image(img, scale):
     return img.resize((new_w, new_h), Image.Resampling.BILINEAR)
 
 
-def create_color_histogram(img, save_path, title):
-    img_small = img.copy()
-    img_small.thumbnail((300, 300), Image.Resampling.NEAREST)
-    img_arr = np.array(img_small)
-
+def create_color_histogram(img, save_path, title, max_y_limit=None):
+    """
+    Строит график распределения цветов с выводом реального числа пикселей.
+    Если передан max_y_limit, шкала Y фиксируется для наглядного сравнения.
+    """
+    img_arr = np.array(img)
+    total_pixels = img.width * img.height
+    colors = ('red', 'green', 'blue')
+    
     fig, ax = plt.subplots(figsize=(4.5, 2.5), dpi=80)
-    ax.set_title(title, fontsize=9)
+    
+    # В заголовке пишем реальное количество обработанных пикселей
+    ax.set_title(f"{title}\nВсего пикселей: {total_pixels:,}".replace(',', ' '), fontsize=8)
     ax.set_xlim([0, 256])
     ax.grid(True, alpha=0.2)
 
-    for i, color in enumerate(('red', 'green', 'blue')):
+    current_max_y = 0
+    for i, color in enumerate(colors):
+        # Считаем точное распределение по всем пикселям
         hist, _ = np.histogram(img_arr[:, :, i], bins=128, range=(0, 256))
         ax.plot(np.linspace(0, 255, 128), hist, color=color, linewidth=1.2)
+        current_max_y = max(current_max_y, hist.max())
+
+    # Если задан лимит высоты от оригинала — применяем его (график уменьшится наглядно)
+    if max_y_limit:
+        ax.set_ylim([0, max_y_limit * 1.05])
+    else:
+        ax.set_ylim([0, current_max_y * 1.05])
 
     plt.tight_layout()
     fig.savefig(save_path)
     plt.close(fig)
-
+    
+    return current_max_y
 
 def classify_image(img):
     """Классификация. Модель загружается только здесь, при первой необходимости."""
@@ -134,8 +150,8 @@ def index():
             resized_img = resize_image(orig_img, scale)
             resized_img.save(res_save_path, quality=90)
 
-            create_color_histogram(orig_img, hist_orig_path, "Цвета (Оригинал)")
-            create_color_histogram(resized_img, hist_res_path, "Цвета (После масштабирования)")
+            orig_max_y = create_color_histogram(orig_img, hist_orig_path, "Оригинал")
+            create_color_histogram(resized_img, hist_res_path, "После масштабирования", max_y_limit=orig_max_y)
 
             # --- Анализ нейросетью ТОЛЬКО если галочка отмечена ---
             predictions = None
