@@ -19,10 +19,8 @@ register_heif_opener()
 app = Flask(__name__)
 app.secret_key = 'super_secret_key_for_session'
 
-# ✅ Максимальный размер изображения перед обработкой (экономия RAM)
 MAX_IMAGE_SIZE = (1000, 1000)
 
-# ✅ Загрузка классов ImageNet из локального файла
 BASE_DIR = pathlib.Path(__file__).resolve().parent
 LABELS_PATH = BASE_DIR / "data" / "imagenet-simple-labels.json"
 
@@ -32,7 +30,6 @@ try:
 except Exception:
     imagenet_classes = ["Неизвестный класс"] * 1000
 
-# ✅ Ленивая загрузка модели (только при первом запросе к /process)
 _model = None
 
 def get_model():
@@ -115,7 +112,6 @@ def process():
     if file.filename == '':
         return redirect(url_for('index'))
 
-    # ✅ Получение масштаба с проверкой диапазона
     try:
         scale = float(request.form.get('scale', 1.0))
         scale = max(0.1, min(scale, 3.0))  # Ограничение: от 0.1 до 3.0
@@ -123,14 +119,12 @@ def process():
         flash("Некорректное значение масштаба")
         return redirect(url_for('index'))
 
-    # ✅ Открытие изображения с защитой
     try:
         orig_img = Image.open(file.stream).convert('RGB')
     except Exception as e:
         flash(f"Ошибка при открытии файла: {str(e)}")
         return redirect(url_for('index'))
 
-    # ✅ Уменьшение до максимального размера ПЕРЕД любой обработкой
     orig_img.thumbnail(MAX_IMAGE_SIZE, Image.LANCZOS)
 
     orig_size = orig_img.size
