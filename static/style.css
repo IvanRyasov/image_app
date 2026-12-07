@@ -7,7 +7,7 @@ body {
 }
 
 .container {
-    max-width: 1000px;
+    max-width: 1050px;
     margin: 0 auto;
     background: #fff;
     padding: 30px;
@@ -32,20 +32,39 @@ legend {
     font-weight: bold;
     color: #2980b9;
     padding: 0 10px;
-    font-size: 1.2em;
+    font-size: 1.15em;
 }
 
 .ai-box {
     border-color: #27ae60;
     background-color: #e8f8f5;
 }
-
 .ai-box legend {
     color: #27ae60;
 }
 
+.history-box {
+    border-color: #8e44ad;
+    background-color: #fdfafb;
+}
+.history-box legend {
+    color: #8e44ad;
+}
+
 .form-group {
     margin-bottom: 15px;
+}
+
+.checkbox-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.checkbox-group input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    cursor: pointer;
 }
 
 .btn {
@@ -63,25 +82,52 @@ legend {
     background-color: #2980b9;
 }
 
+.btn-clear {
+    background-color: #e74c3c;
+    color: white;
+    padding: 5px 12px;
+    text-decoration: none;
+    border-radius: 4px;
+    font-size: 13px;
+    font-weight: bold;
+}
+.btn-clear:hover {
+    background-color: #c0392b;
+}
+
+.history-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 15px;
+}
+
 .error {
     color: #e74c3c;
     font-size: 0.9em;
     font-weight: bold;
-    margin-top: 5px;
 }
 
+.error-banner {
+    background-color: #f8d7da;
+    color: #721c24;
+    padding: 12px;
+    border-radius: 5px;
+    margin-bottom: 20px;
+    border: 1px solid #f5c6cb;
+}
+
+/* Таблица текущего результата */
 .results-table {
     width: 100%;
     border-collapse: collapse;
-    margin-top: 10px;
 }
 
 .results-table th, .results-table td {
     border: 1px solid #ddd;
-    padding: 15px;
+    padding: 12px;
     text-align: center;
     width: 50%;
-    vertical-align: middle;
 }
 
 .results-table th {
@@ -91,43 +137,62 @@ legend {
 
 .results-table img {
     max-width: 100%;
-    max-height: 350px;
-    height: auto;
+    max-height: 300px;
     border-radius: 4px;
-    box-shadow: 0 2px 5px rgba(0,0,0,0.1);
 }
 
-.checkbox-group {
-    display: flex;
-    align-items: center;
-    gap: 8px;
+/* Таблица истории сохранения масштабов */
+.history-table {
+    width: 100%;
+    border-collapse: collapse;
+    background: white;
 }
 
-.checkbox-group input[type="checkbox"] {
-    width: 18px;
-    height: 18px;
-    cursor: pointer;
+.history-table th, .history-table td {
+    border: 1px solid #e0e0e0;
+    padding: 10px 8px;
+    text-align: center;
+    font-size: 14px;
 }
 
-.checkbox-group label {
-    cursor: pointer;
-    margin: 0;
+.history-table th {
+    background-color: #8e44ad;
+    color: white;
 }
 
-.ai-skipped {
-    border-color: #95a5a6;
-    background-color: #f0f3f4;
+.history-table tbody tr:hover {
+    background-color: #f8f1fa;
 }
 
-.ai-skipped legend {
-    color: #7f8c8d;
+.mini-thumb {
+    width: 55px;
+    height: 40px;
+    object-fit: cover;
+    border-radius: 3px;
+    border: 1px solid #ccc;
 }
 
-.error-banner {
+.scale-badge {
+    background-color: #34495e;
+    color: white;
+    padding: 3px 7px;
+    border-radius: 4px;
+    font-weight: bold;
+}
+
+.badge {
+    padding: 3px 8px;
+    border-radius: 4px;
+    font-size: 12px;
+    font-weight: bold;
+}
+
+.badge-green {
+    background-color: #d4edda;
+    color: #155724;
+}
+
+.badge-red {
     background-color: #f8d7da;
     color: #721c24;
-    padding: 15px;
-    border-radius: 5px;
-    margin-bottom: 20px;
-    border: 1px solid #f5c6cb;
 }

@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
-    <title>Обработка и классификация изображений</title>
+    <title>Обработка и масштабирование изображений</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
@@ -11,10 +11,11 @@
 
         {% if error_message %}
             <div class="error-banner">
-                <b>Ошибка сервера:</b> {{ error_message }}
+                <b>Ошибка:</b> {{ error_message }}
             </div>
         {% endif %}
 
+        <!-- Форма параметров -->
         <fieldset>
             <legend>Параметры обработки</legend>
             <form method="POST" enctype="multipart/form-data">
@@ -54,8 +55,8 @@
             </form>
         </fieldset>
 
+        <!-- Текущий результат -->
         {% if result %}
-            <!-- Блок ИИ показывается ТОЛЬКО если галочка была отмечена -->
             {% if result.predictions %}
                 <fieldset class="ai-box">
                     <legend>Результат работы Нейросети (MobileNetV2)</legend>
@@ -66,21 +67,15 @@
                         {% endfor %}
                     </ul>
                 </fieldset>
-            {% else %}
-                <fieldset class="ai-skipped">
-                    <legend>Анализ нейросетью пропущен</legend>
-                    <p>Вы не поставили галочку «Выполнить анализ изображения нейросетью»,
-                       поэтому классификация ИИ не проводилась.</p>
-                </fieldset>
             {% endif %}
 
             <fieldset>
-                <legend>Результаты масштабирования и цветового анализа</legend>
+                <legend>Текущий результат масштабирования</legend>
                 <table class="results-table">
                     <thead>
                         <tr>
-                            <th>Исходное изображение ({{ result.orig_size }})</th>
-                            <th>Измененное изображение ({{ result.res_size }})</th>
+                            <th>Исходное ({{ result.orig_size }})</th>
+                            <th>Результат ({{ result.res_size }})</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -96,6 +91,51 @@
                 </table>
             </fieldset>
         {% endif %}
+
+        <!-- ТАБЛИЦА СОХРАНЕНИЯ МАСШТАБОВ (ИСТОРИЯ) -->
+        {% if session.get('history') %}
+        <fieldset class="history-box">
+            <legend>Таблица сохранения масштабов (История операций)</legend>
+            <div class="history-header">
+                <span>Последние выполненные преобразования:</span>
+                <a href="{{ url_for('clear_history') }}" class="btn-clear">Очистить историю</a>
+            </div>
+            
+            <table class="history-table">
+                <thead>
+                    <tr>
+                        <th>Время</th>
+                        <th>Превью</th>
+                        <th>Исходный размер</th>
+                        <th>Масштаб</th>
+                        <th>Итоговый размер</th>
+                        <th>Изменение веса</th>
+                        <th>Распознано ИИ</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for item in session['history'] %}
+                    <tr>
+                        <td>{{ item.time }}</td>
+                        <td>
+                            <img src="{{ url_for('static', filename='uploads/' + item.thumb) }}" class="mini-thumb" alt="thumb">
+                        </td>
+                        <td>{{ item.orig_res }}<br><small>{{ item.orig_kb }}</small></td>
+                        <td><span class="scale-badge">{{ item.scale }}</span></td>
+                        <td>{{ item.res_res }}<br><small>{{ item.res_kb }}</small></td>
+                        <td>
+                            <span class="badge {{ 'badge-green' if '-' in item.pct_change else 'badge-red' }}">
+                                {{ item.pct_change }}
+                            </span>
+                        </td>
+                        <td><small>{{ item.ai_top }}</small></td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </fieldset>
+        {% endif %}
+
     </div>
 </body>
 </html>
