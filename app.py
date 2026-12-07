@@ -1,177 +1,130 @@
 import os
-import io
-import base64
-import random
-from flask import Flask, render_template, request, session, redirect, url_for, flash
+import numpy as np
 from PIL import Image
 import matplotlib
+# Используем бэкенд Agg для работы matplotlib на сервере без экрана
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
-import torch
-from torchvision import models, transforms
-import json
-import pathlib
 
-# Регистрация HEIC
-from pillow_heif import register_heif_opener
-register_heif_opener()
+from flask import Flask, render_template, request
+from flask_wtf import FlaskForm, RecaptchaField
+from flask_wtf.file import FileField, FileRequired, FileAllowed
+from wtforms import FloatField, SubmitField
+from wtforms.validators import DataRequired, NumberRange
+from werkzeug.utils import secure_filename
+
+# Импорт нейросети MobileNetV2 для классификации
+from tensorflow.keras.applications.mobilenet_v2 import MobileNetV2, preprocess_input, decode_predictions
+from tensorflow.keras.preprocessing import image as keras_image
 
 app = Flask(__name__)
-app.secret_key = 'super_secret_key_for_session'
+app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'super-secret-dev-key')
+app.config['UPLOAD_FOLDER'] = os.path.join('static', 'uploads')
 
-MAX_IMAGE_SIZE = (1000, 1000)
+# ТЕСТОВЫЕ КЛЮЧИ GOOGLE RECAPTCHA (работают локально и на сервере для тестов)
+# Замените их на свои из Google Admin Console при необходимости
+app.config['RECAPTCHA_PUBLIC_KEY'] = os.environ.get('RECAPTCHA_PUBLIC_KEY', '6LeIxAcTAAAAAJcZVRqyHh71UMIEGNQ_MXjiZKhI')
+app.config['RECAPTCHA_PRIVATE_KEY'] = os.environ.get('RECAPTCHA_PRIVATE_KEY', '6LeIxAcTAAAAAGG-vFI1TnRWxMZNFuojJ4WifJWe')
 
-BASE_DIR = pathlib.Path(__file__).resolve().parent
-LABELS_PATH = BASE_DIR / "data" / "imagenet-simple-labels.json"
+os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
 
-try:
-    with open(LABELS_PATH, "r", encoding="utf-8") as f:
-        imagenet_classes = json.load(f)
-except Exception:
-    imagenet_classes = ["Неизвестный класс"] * 1000
+# Загрузка предобученной нейросети (загружается один раз при старте)
+model = MobileNetV2(weights='imagenet')
 
-_model = None
+# Форма с валидацией и Капчей
+class ImageForm(FlaskForm):
+    image = FileField('Выберите изображение (JPG, PNG)', validators=[
+        FileRequired(),
+        FileAllowed(['jpg', 'jpeg', 'png'], 'Только изображения!')
+    ])
+    scale = FloatField('Масштаб (например, 0.5 для уменьшения, 2.0 для увеличения)', validators=[
+        DataRequired(),
+        NumberRange(min=0.1, max=5.0, message='Масштаб должен быть от 0.1 до 5.0')
+    ])
+    recaptcha = RecaptchaField()
+    submit = SubmitField('Обработать')
 
-def get_model():
-    global _model
-    if _model is None:
-        try:
-            m = models.mobilenet_v2(pretrained=True)
-            m.eval()
-            _model = m
-        except Exception:
-            return None
-    return _model
+def resize_image(image_path, scale):
+    """Изменяет размер изображения."""
+    img = Image.open(image_path).convert('RGB')
+    new_width = int(img.width * scale)
+    new_height = int(img.height * scale)
+    resized_img = img.resize((new_width, new_height), Image.Resampling.LANCZOS)
+    return img, resized_img
 
-def get_image_base64(img):
-    img_io = io.BytesIO()
-    img.save(img_io, 'JPEG', quality=85)
-    img_io.seek(0)
-    return base64.b64encode(img_io.getvalue()).decode('ascii')
+def create_color_histogram(img, save_path, title):
+    """Создает график распределения цветов (RGB) изображения."""
+    img_arr = np.array(img)
+    colors = ('red', 'green', 'blue')
+    
+    plt.figure(figsize=(6, 4))
+    plt.title(title)
+    plt.xlabel("Интенсивность (0-255)")
+    plt.ylabel("Количество пикселей")
+    
+    for i, color in enumerate(colors):
+        histogram, bin_edges = np.histogram(img_arr[:, :, i], bins=256, range=(0, 256))
+        plt.plot(bin_edges[0:-1], histogram, color=color)
+        
+    plt.xlim([0, 256])
+    plt.grid(True, alpha=0.3)
+    plt.tight_layout()
+    plt.savefig(save_path)
+    plt.close() # Обязательно закрываем график для очистки памяти
 
-def generate_histogram(img):
-    plt.figure(figsize=(4, 3))
-    colors = ('r', 'g', 'b')
-    for i, col in enumerate(colors):
-        hist = img.histogram()[i*256:(i+1)*256]
-        plt.plot(hist, color=col)
-    plt.title("Распределение цветов")
-    plt.xlabel("Интенсивность")
-    plt.ylabel("Пиксели")
-    buf = io.BytesIO()
-    plt.savefig(buf, format='png', bbox_inches='tight')
-    plt.close()
-    buf.seek(0)
-    return base64.b64encode(buf.getvalue()).decode('ascii')
+def classify_image(image_path):
+    """Классифицирует изображение с помощью нейросети MobileNetV2."""
+    img = keras_image.load_img(image_path, target_size=(224, 224))
+    x = keras_image.img_to_array(img)
+    x = np.expand_dims(x, axis=0)
+    x = preprocess_input(x)
+    
+    preds = model.predict(x)
+    # Возвращаем топ-3 предсказания
+    decoded = decode_predictions(preds, top=3)[0]
+    results = [f"{label.replace('_', ' ')} ({prob*100:.1f}%)" for (_, label, prob) in decoded]
+    return results
 
-def classify_image(img):
-    try:
-        m = get_model()
-        if m is None:
-            return "AI-модель временно недоступна"
-
-        preprocess = transforms.Compose([
-            transforms.Resize(224),
-            transforms.CenterCrop(224),
-            transforms.ToTensor(),
-            transforms.Normalize(
-                mean=[0.485, 0.456, 0.406],
-                std=[0.229, 0.224, 0.225]
-            ),
-        ])
-        input_tensor = preprocess(img.convert('RGB'))
-        input_batch = input_tensor.unsqueeze(0)
-
-        with torch.no_grad():
-            output = m(input_batch)
-
-        _, index = torch.max(output, 1)
-        return imagenet_classes[index[0].item()]
-    except Exception:
-        return "Классификация временно недоступна"
-
-@app.route('/', methods=['GET'])
+@app.route('/', methods=['GET', 'POST'])
 def index():
-    num1, num2 = random.randint(1, 10), random.randint(1, 10)
-    session['captcha_answer'] = str(num1 + num2)
-    return render_template('index.html', num1=num1, num2=num2)
+    form = ImageForm()
+    result_data = None
 
-@app.route('/process', methods=['POST'])
-def process():
-    # Проверка капчи
-    captcha_input = request.form.get('captcha')
-    if captcha_input != session.get('captcha_answer'):
-        flash("Неверная капча! Попробуйте снова.")
-        return redirect(url_for('index'))
+    if form.validate_on_submit():
+        # 1. Сохранение исходного файла
+        f = form.image.data
+        filename = secure_filename(f.filename)
+        orig_path = os.path.join(app.config['UPLOAD_FOLDER'], 'orig_' + filename)
+        f.save(orig_path)
 
-    if 'image' not in request.files:
-        flash("Файл не загружен")
-        return redirect(url_for('index'))
+        scale = form.scale.data
 
-    file = request.files['image']
-    if file.filename == '':
-        return redirect(url_for('index'))
+        # 2. Изменение размера
+        orig_img, resized_img = resize_image(orig_path, scale)
+        resized_path = os.path.join(app.config['UPLOAD_FOLDER'], 'res_' + filename)
+        resized_img.save(resized_path)
 
-    try:
-        scale = float(request.form.get('scale', 1.0))
-        scale = max(0.1, min(scale, 3.0))  # Ограничение: от 0.1 до 3.0
-    except ValueError:
-        flash("Некорректное значение масштаба")
-        return redirect(url_for('index'))
+        # 3. Построение графиков цветов
+        hist_orig_path = os.path.join(app.config['UPLOAD_FOLDER'], 'hist_orig_' + filename + '.png')
+        hist_res_path = os.path.join(app.config['UPLOAD_FOLDER'], 'hist_res_' + filename + '.png')
+        
+        create_color_histogram(orig_img, hist_orig_path, "Распределение цветов (Оригинал)")
+        create_color_histogram(resized_img, hist_res_path, "Распределение цветов (Измененное)")
 
-    try:
-        orig_img = Image.open(file.stream).convert('RGB')
-    except Exception as e:
-        flash(f"Ошибка при открытии файла: {str(e)}")
-        return redirect(url_for('index'))
+        # 4. Классификация нейросетью
+        predictions = classify_image(orig_path)
 
-    orig_img.thumbnail(MAX_IMAGE_SIZE, Image.LANCZOS)
+        result_data = {
+            'orig_img': orig_path,
+            'orig_size': f"{orig_img.width}x{orig_img.height}",
+            'res_img': resized_path,
+            'res_size': f"{resized_img.width}x{resized_img.height}",
+            'hist_orig': hist_orig_path,
+            'hist_res': hist_res_path,
+            'predictions': predictions
+        }
 
-    orig_size = orig_img.size
-
-    # Генерация гистограммы оригинала
-    try:
-        orig_hist = generate_histogram(orig_img)
-    except Exception:
-        orig_hist = None
-
-    # Кодирование оригинала в base64
-    try:
-        orig_b64 = get_image_base64(orig_img)
-    except Exception:
-        orig_b64 = None
-
-    # Классификация нейросетью
-    ai_class = classify_image(orig_img)
-
-    # Изменение размера по масштабу
-    new_size = (
-        int(orig_img.width * scale),
-        int(orig_img.height * scale)
-    )
-    try:
-        resized_img = orig_img.resize(new_size, Image.LANCZOS)
-    except Exception as e:
-        flash(f"Ошибка масштабирования: {str(e)}")
-        return redirect(url_for('index'))
-
-    # Гистограмма и base64 для изменённого изображения
-    try:
-        resized_hist = generate_histogram(resized_img)
-        resized_b64 = get_image_base64(resized_img)
-    except Exception:
-        resized_hist = None
-        resized_b64 = None
-
-    return render_template('result.html',
-                           orig_img=orig_b64,
-                           orig_hist=orig_hist,
-                           res_img=resized_b64,
-                           res_hist=resized_hist,
-                           scale=scale,
-                           ai_class=ai_class,
-                           orig_size=orig_size,
-                           new_size=new_size)
+    return render_template('index.html', form=form, result=result_data)
 
 if __name__ == '__main__':
-    app.run(debug=True, host='0.0.0.0')
+    app.run(debug=True)

@@ -1,9 +1,9 @@
-Flask==2.3.2
-Pillow==10.0.0
-matplotlib==3.7.2
-pytest==7.4.0
+Flask==3.0.0
+Flask-WTF==1.2.1
+WTForms==3.1.1
+Pillow==10.1.0
+matplotlib==3.8.2
+numpy==1.26.2
+tensorflow-cpu==2.15.0
 gunicorn==21.2.0
-torch==2.0.1+cpu
-torchvision==0.15.2+cpu
-numpy==1.26.4
-pillow-heif==0.18.0
+pytest==7.4.3
